@@ -1,7 +1,10 @@
+
 using Microsoft.EntityFrameworkCore;
 using Library.Api.Data;
 using Library.Api.Models;
 using Library.Api.DTOs;
+using Library.Api.Messaging;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Dang ky ket noi SQL Server
@@ -9,7 +12,15 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(
         builder.Configuration.GetConnectionString("DefaultConnection")));
 
+// Dang ky cau hinh RabbitMQ
+builder.Services.Configure<RabbitMqOptions>(
+    builder.Configuration.GetSection("RabbitMQ"));
+
+// Dang ky RabbitMQ Publisher
+builder.Services.AddSingleton<RabbitMqPublisher>();
+
 var app = builder.Build();
+
 // Khoi tao du lieu nguoi dung mau
 using (var scope = app.Services.CreateScope())
 {
@@ -41,6 +52,7 @@ using (var scope = app.Services.CreateScope())
         Console.WriteLine("Da them nguoi dung mau.");
     }
 }
+
 // Khoi tao du lieu sach mau
 using (var scope = app.Services.CreateScope())
 {
@@ -131,7 +143,9 @@ app.MapGet("/books", async (AppDbContext db) =>
 
 // API lay chi tiet sach theo ID
 // GET /books/{id}
-app.MapGet("/books/{id:int}", async (int id, AppDbContext db) =>
+app.MapGet("/books/{id:int}", async (
+    int id,
+    AppDbContext db) =>
 {
     var book = await db.Books.FindAsync(id);
 
@@ -145,11 +159,13 @@ app.MapGet("/books/{id:int}", async (int id, AppDbContext db) =>
 
     return Results.Ok(book);
 });
+
 // API gui yeu cau dat muon sach
 // POST /reservations
 app.MapPost("/reservations", async (
     CreateReservationRequest request,
-    AppDbContext db) =>
+    AppDbContext db,
+    RabbitMqPublisher publisher) =>
 {
     if (request.BookId <= 0 || request.UserId <= 0)
     {
@@ -190,6 +206,15 @@ app.MapPost("/reservations", async (
     db.Reservations.Add(reservation);
 
     await db.SaveChangesAsync();
+
+    // Gui thong diep dat muon sach vao RabbitMQ
+    await publisher.PublishAsync(
+        new ReservationMessage(
+            reservation.Id,
+            reservation.BookId,
+            reservation.UserId
+        )
+    );
 
     return Results.Created(
         $"/reservations/{reservation.Id}",
@@ -268,4 +293,5 @@ app.MapGet("/users/{userId:int}/reservations", async (
 
     return Results.Ok(reservations);
 });
+
 app.Run();
