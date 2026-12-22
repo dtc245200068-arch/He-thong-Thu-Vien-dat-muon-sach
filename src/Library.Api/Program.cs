@@ -293,5 +293,95 @@ app.MapGet("/users/{userId:int}/reservations", async (
 
     return Results.Ok(reservations);
 });
+// API muon sach
+app.MapPost("/reservations/{id:int}/borrow", async (
+    int id, AppDbContext db) =>
+{
+    await using var transaction =
+        await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable);
+
+    var reservation = await db.Reservations.FindAsync(id);
+
+    if (reservation == null)
+        return Results.NotFound(new
+        {
+            message = "Khong tim thay yeu cau dat muon"
+        });
+
+    if (reservation.Status != "Reserved")
+        return Results.BadRequest(new
+        {
+            message = "Yeu cau chua duoc xac nhan dat muon",
+            currentStatus = reservation.Status
+        });
+
+    reservation.Status = "Borrowed";
+
+    await db.SaveChangesAsync();
+    await transaction.CommitAsync();
+
+    return Results.Ok(new
+    {
+        message = "Muon sach thanh cong",
+        reservation.Id,
+        reservation.BookId,
+        reservation.UserId,
+        reservation.Status
+    });
+});
+// API tra sach
+app.MapPost("/reservations/{id:int}/return", async (
+    int id, AppDbContext db) =>
+{
+    await using var transaction =
+        await db.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable);
+
+    var reservation = await db.Reservations.FindAsync(id);
+
+    if (reservation == null)
+        return Results.NotFound(new
+        {
+            message = "Khong tim thay yeu cau dat muon"
+        });
+
+    if (reservation.Status != "Borrowed")
+        return Results.BadRequest(new
+        {
+            message = "Sach chua duoc muon hoac da tra",
+            currentStatus = reservation.Status
+        });
+
+    var book = await db.Books.FindAsync(reservation.BookId);
+
+    if (book == null)
+        return Results.NotFound(new
+        {
+            message = "Khong tim thay sach"
+        });
+
+    if (book.AvailableCopies >= book.TotalCopies)
+        return Results.Conflict(new
+        {
+            message = "So luong sach khong hop le"
+        });
+
+    reservation.Status = "Returned";
+    book.AvailableCopies++;
+
+    await db.SaveChangesAsync();
+    await transaction.CommitAsync();
+
+    return Results.Ok(new
+    {
+        message = "Tra sach thanh cong",
+        reservation.Id,
+        reservation.BookId,
+        reservation.UserId,
+        reservation.Status,
+        book.AvailableCopies
+    });
+});
 
 app.Run();
